@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { BookOpen, Tags, ChevronLeft, ChevronRight } from 'lucide-react'
+import { BookOpen, Tags, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
 import MangaCard from '../components/MangaCard'
 import Loader from '../components/Loader'
 import { getGenreComics, getGenres, getPagination } from '../lib/api'
@@ -14,6 +14,8 @@ export default function Genre() {
   const [genreName, setGenreName] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [sortBy, setSortBy] = useState('updated')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -35,6 +37,8 @@ export default function Genre() {
 
   useEffect(() => {
     setCurrentPage(1)
+    setStatusFilter('all')
+    setSortBy('updated')
   }, [genreSlug])
 
   useEffect(() => {
@@ -69,11 +73,31 @@ export default function Genre() {
     }
   }, [genreSlug, currentPage])
 
+  const filteredMangaList = useMemo(() => {
+    const nextList = [...mangaList]
+
+    const filtered =
+      statusFilter === 'all' ? nextList : nextList.filter((manga) => manga.status === statusFilter)
+
+    if (sortBy === 'name') {
+      filtered.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'vi'))
+    } else {
+      filtered.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0))
+    }
+
+    return filtered
+  }, [mangaList, sortBy, statusFilter])
+
   const handlePageChange = (page) => {
     if (page >= 1 && page <= totalPages) {
       setCurrentPage(page)
       window.scrollTo(0, 0)
     }
+  }
+
+  const resetFilters = () => {
+    setStatusFilter('all')
+    setSortBy('updated')
   }
 
   return (
@@ -85,16 +109,61 @@ export default function Genre() {
             Thể loại: {genreName}
           </h2>
 
+          <div className="filter-options-bar glass-effect">
+            <div className="filter-group">
+              <SlidersHorizontal size={16} color="var(--accent)" />
+              <span className="filter-label">Trạng thái:</span>
+              <div className="filter-buttons">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('all')}
+                  className={`filter-option-btn ${statusFilter === 'all' ? 'active' : ''}`}
+                >
+                  Tất cả
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('ongoing')}
+                  className={`filter-option-btn ${statusFilter === 'ongoing' ? 'active' : ''}`}
+                >
+                  Đang dịch
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('completed')}
+                  className={`filter-option-btn ${statusFilter === 'completed' ? 'active' : ''}`}
+                >
+                  Hoàn thành
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('coming_soon')}
+                  className={`filter-option-btn ${statusFilter === 'coming_soon' ? 'active' : ''}`}
+                >
+                  Sắp ra mắt
+                </button>
+              </div>
+            </div>
+
+            <div className="filter-group sort-group">
+              <span className="filter-label">Sắp xếp:</span>
+              <select value={sortBy} onChange={(event) => setSortBy(event.target.value)} className="filter-select">
+                <option value="updated">Mới cập nhật</option>
+                <option value="name">Tên truyện (A-Z)</option>
+              </select>
+            </div>
+          </div>
+
           {loading ? (
             <Loader />
           ) : (
             <>
               {error ? (
                 <p style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>{error}</p>
-              ) : mangaList.length > 0 ? (
+              ) : filteredMangaList.length > 0 ? (
                 <>
                   <div className="manga-grid">
-                    {mangaList.map((manga) => (
+                    {filteredMangaList.map((manga) => (
                       <MangaCard key={manga._id} manga={manga} />
                     ))}
                   </div>
@@ -137,9 +206,21 @@ export default function Genre() {
                   )}
                 </>
               ) : (
-                <p style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
-                  Không tìm thấy truyện nào thuộc thể loại này.
-                </p>
+                <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-secondary)' }}>
+                  <p>Không tìm thấy truyện nào thỏa mãn bộ lọc hiện tại.</p>
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    style={{
+                      color: 'var(--accent)',
+                      textDecoration: 'underline',
+                      fontWeight: 600,
+                      marginTop: '8px'
+                    }}
+                  >
+                    Đặt lại bộ lọc
+                  </button>
+                </div>
               )}
             </>
           )}

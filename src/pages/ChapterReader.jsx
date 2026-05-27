@@ -9,6 +9,94 @@ function sortChaptersAsc(chapters) {
   return [...chapters].sort((a, b) => (parseFloat(a.chapter_name) || 0) - (parseFloat(b.chapter_name) || 0))
 }
 
+function LazyImage({ src, alt, pageLabel, failed, onError, onRetry }) {
+  const [inView, setInView] = useState(false)
+  const [isLoaded, setIsLoaded] = useState(false)
+  const containerRef = useRef(null)
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setInView(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '400px' }
+    )
+
+    if (containerRef.current) observer.observe(containerRef.current)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <div
+      ref={containerRef}
+      className="reader-image-wrapper"
+      style={{
+        minHeight: '350px',
+        width: '100%',
+        alignItems: 'center',
+        background: '#000'
+      }}
+    >
+      {failed ? (
+        <div
+          style={{
+            width: '100%',
+            height: '240px',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: '#121214',
+            border: '1px dashed #27272a',
+            color: 'var(--text-secondary)',
+            gap: '12px'
+          }}
+        >
+          <p style={{ fontSize: '13px' }}>Ảnh trang {pageLabel} tải lỗi.</p>
+          <button
+            onClick={onRetry}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              background: 'var(--accent)',
+              color: '#fff',
+              padding: '6px 12px',
+              borderRadius: '4px',
+              fontSize: '12px',
+              fontWeight: 600
+            }}
+          >
+            <RotateCw size={14} /> Tải lại
+          </button>
+        </div>
+      ) : inView ? (
+        <>
+          <img
+            src={src}
+            alt={alt}
+            className="reader-image"
+            onLoad={() => setIsLoaded(true)}
+            onError={onError}
+            style={{
+              opacity: isLoaded ? 1 : 0.3,
+              transition: 'opacity 0.3s ease-in-out'
+            }}
+          />
+          <div className="reader-page-num">{pageLabel}</div>
+        </>
+      ) : (
+        <div style={{ color: '#4a4a5a', fontSize: '12px', fontFamily: 'var(--font-title)' }}>
+          Trang {pageLabel} đang chờ cuộn...
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function ChapterReader() {
   const { slug, chapterName } = useParams()
   const navigate = useNavigate()
@@ -35,9 +123,12 @@ export default function ChapterReader() {
         if (!active) return
 
         const item = data.data?.item || null
-        const serverChapters = item?.chapters?.[0]?.server_data || []
+        const serverChapters = item?.chapters?.flatMap((server) => server.server_data || []) || []
+        const uniqueChapters = Array.from(
+          new Map(serverChapters.map((chapter) => [chapter.chapter_name, chapter])).values()
+        )
         setMangaDetail(item)
-        setChapters(sortChaptersAsc(serverChapters))
+        setChapters(sortChaptersAsc(uniqueChapters))
       } catch (err) {
         if (err.name !== 'AbortError' && active) {
           setError('Không tải được thông tin truyện.')
@@ -215,56 +306,18 @@ export default function ChapterReader() {
       {images.length > 0 ? (
         <div className="reader-image-list">
           {images.map((img, idx) => {
-            const imgSrc = failedImages[idx] ? '' : `${cdnDomain}/${chapterPath}/${img.image_file}`
+            const imgSrc = `${cdnDomain}/${chapterPath}/${img.image_file}`
 
             return (
-              <div key={`${img.image_file}-${idx}`} className="reader-image-wrapper">
-                {failedImages[idx] ? (
-                  <div
-                    style={{
-                      width: '100%',
-                      height: '240px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: '#121214',
-                      border: '1px dashed #27272a',
-                      color: 'var(--text-secondary)',
-                      gap: '12px'
-                    }}
-                  >
-                    <p style={{ fontSize: '13px' }}>Ảnh trang {idx + 1} tải lỗi.</p>
-                    <button
-                      onClick={() => retryImage(idx)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        background: 'var(--accent)',
-                        color: '#fff',
-                        padding: '6px 12px',
-                        borderRadius: '4px',
-                        fontSize: '12px',
-                        fontWeight: 600
-                      }}
-                    >
-                      <RotateCw size={14} /> Tải lại
-                    </button>
-                  </div>
-                ) : (
-                  <img
-                    src={imgSrc}
-                    alt={`Trang ${idx + 1}`}
-                    className="reader-image"
-                    loading={idx > 3 ? 'lazy' : 'eager'}
-                    onError={() => handleImageError(idx)}
-                  />
-                )}
-                <div className="reader-page-num">
-                  {idx + 1} / {images.length}
-                </div>
-              </div>
+              <LazyImage
+                key={`${img.image_file}-${idx}`}
+                src={imgSrc}
+                alt={`Trang ${idx + 1}`}
+                pageLabel={`${idx + 1} / ${images.length}`}
+                failed={failedImages[idx]}
+                onError={() => handleImageError(idx)}
+                onRetry={() => retryImage(idx)}
+              />
             )
           })}
         </div>
