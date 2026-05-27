@@ -1,158 +1,174 @@
-import React, { useState, useEffect } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { BookOpen, Calendar, User, Eye, Info, List, ArrowUpDown, Bookmark, BookmarkCheck, Search } from 'lucide-react'
+import {
+  BookOpen,
+  Calendar,
+  User,
+  Info,
+  List,
+  ArrowUpDown,
+  Bookmark,
+  BookmarkCheck,
+  Search
+} from 'lucide-react'
 import Loader from '../components/Loader'
+import { getChapterUrl, getComicDetail, getComicImageUrl } from '../lib/api'
+import { readJson, writeJson } from '../lib/storage'
+import { sanitizeHtml } from '../lib/sanitize'
+
+function sortChapters(chapsList, ascending) {
+  return [...chapsList].sort((a, b) => {
+    const numA = parseFloat(a.chapter_name) || 0
+    const numB = parseFloat(b.chapter_name) || 0
+    return ascending ? numA - numB : numB - numA
+  })
+}
 
 export default function MangaDetail() {
   const { slug } = useParams()
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [manga, setManga] = useState(null)
   const [chapters, setChapters] = useState([])
-  const [filteredChapters, setFilteredChapters] = useState([])
   const [chapterSearch, setChapterSearch] = useState('')
-  const [sortAsc, setSortAsc] = useState(false) // default descending (newest first)
+  const [sortAsc, setSortAsc] = useState(false)
   const [isBookmarked, setIsBookmarked] = useState(false)
   const [lastReadChapter, setLastReadChapter] = useState(null)
   const [readChapters, setReadChapters] = useState([])
 
   useEffect(() => {
-    const fetchMangaDetail = async () => {
+    const controller = new AbortController()
+    let active = true
+
+    async function fetchMangaDetail() {
       setLoading(true)
+      setError('')
+
       try {
-        const response = await fetch(`https://otruyenapi.com/v1/api/truyen-tranh/${slug}`)
-        const data = await response.json()
-        
-        if (data.status === 'success' && data.data && data.data.item) {
-          const item = data.data.item
-          setManga(item)
-          
-          // Get chapters list from servers
-          let chaps = []
-          if (item.chapters && item.chapters.length > 0) {
-            // Usually there is Server #1, Server #2, etc. We take the first server
-            chaps = item.chapters[0].server_data || []
-          }
-          setChapters(chaps)
-          setFilteredChapters(sortChapters(chaps, sortAsc))
+        const data = await getComicDetail(slug, { signal: controller.signal })
+        if (!active) return
+
+        const item = data.data?.item || null
+        const chapterList = item?.chapters?.[0]?.server_data || []
+        setManga(item)
+        setChapters(chapterList)
+      } catch (err) {
+        if (err.name !== 'AbortError' && active) {
+          setError('Không tải được thông tin truyện. Vui lòng thử lại sau.')
         }
-      } catch (e) {
-        console.error('Error fetching manga detail:', e)
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
 
     fetchMangaDetail()
+    return () => {
+      active = false
+      controller.abort()
+    }
   }, [slug])
 
-  // LocalStorage check for Bookmarks, History & Read chapters
   useEffect(() => {
     if (!slug) return
 
-    // Bookmarks
-    const bookmarks = JSON.parse(localStorage.getItem('bookmarks') || '[]')
-    setIsBookmarked(bookmarks.some(item => item.slug === slug))
+    const bookmarks = readJson('bookmarks', [])
+    setIsBookmarked(bookmarks.some((item) => item.slug === slug))
 
-    // History (Resume reading)
-    const history = JSON.parse(localStorage.getItem('history') || '[]')
-    const foundHistory = history.find(item => item.slug === slug)
-    if (foundHistory) {
-      setLastReadChapter(foundHistory.lastReadChapter)
-    } else {
-      setLastReadChapter(null)
-    }
+    const history = readJson('history', [])
+    const foundHistory = history.find((item) => item.slug === slug)
+    setLastReadChapter(foundHistory?.lastReadChapter || null)
 
-    // Read chapters tracking
-    const read = JSON.parse(localStorage.getItem(`read_${slug}`) || '[]')
-    setReadChapters(read)
+    setReadChapters(readJson(`read_${slug}`, []))
   }, [slug])
 
-  const sortChapters = (chapsList, ascending) => {
-    return [...chapsList].sort((a, b) => {
-      const numA = parseFloat(a.chapter_name) || 0
-      const numB = parseFloat(b.chapter_name) || 0
-      return ascending ? numA - numB : numB - numA
-    })
-  }
+  const filteredChapters = useMemo(() => {
+    const keyword = chapterSearch.trim().toLowerCase()
+    const list = keyword
+      ? chapters.filter((chap) => {
+          const name = String(chap.chapter_name || '').toLowerCase()
+          const filename = String(chap.filename || '').toLowerCase()
+          return name.includes(keyword) || filename.includes(keyword)
+        })
+      : chapters
 
-  // Handle sort toggle
+    return sortChapters(list, sortAsc)
+  }, [chapterSearch, chapters, sortAsc])
+
+  const safeDescription = useMemo(
+    () => sanitizeHtml(manga?.content, 'Đang cập nhật tóm tắt nội dung...'),
+    [manga?.content]
+  )
+
   const toggleSort = () => {
-    const nextSort = !sortAsc
-    setSortAsc(nextSort)
-    setFilteredChapters(sortChapters(filteredChapters, nextSort))
+    setSortAsc((current) => !current)
   }
 
-  // Handle chapter search and filtering
-  useEffect(() => {
-    if (!chapters) return
-    let list = chapters
-    if (chapterSearch.trim()) {
-      list = chapters.filter(chap => 
-        chap.chapter_name.toLowerCase().includes(chapterSearch.trim().toLowerCase()) ||
-        chap.filename.toLowerCase().includes(chapterSearch.trim().toLowerCase())
-      )
-    }
-    setFilteredChapters(sortChapters(list, sortAsc))
-  }, [chapterSearch, chapters])
-
-  // Bookmark Toggle logic
   const handleBookmarkToggle = () => {
     if (!manga) return
-    const bookmarks = JSON.parse(localStorage.getItem('bookmarks') || '[]')
-    let updatedBookmarks = []
+    const bookmarks = readJson('bookmarks', [])
 
     if (isBookmarked) {
-      updatedBookmarks = bookmarks.filter(item => item.slug !== slug)
+      writeJson(
+        'bookmarks',
+        bookmarks.filter((item) => item.slug !== slug)
+      )
       setIsBookmarked(false)
-    } else {
-      const newBookmark = {
-        _id: manga._id,
-        name: manga.name,
-        slug: manga.slug,
-        thumb_url: manga.thumb_url,
-        status: manga.status,
-        updatedAt: manga.updatedAt,
-        bookmarkedAt: new Date().toISOString()
-      }
-      updatedBookmarks = [newBookmark, ...bookmarks]
-      setIsBookmarked(true)
+      return
     }
-    localStorage.setItem('bookmarks', JSON.stringify(updatedBookmarks))
+
+    const newBookmark = {
+      _id: manga._id,
+      name: manga.name,
+      slug: manga.slug,
+      thumb_url: manga.thumb_url,
+      status: manga.status,
+      updatedAt: manga.updatedAt,
+      bookmarkedAt: new Date().toISOString()
+    }
+    writeJson('bookmarks', [newBookmark, ...bookmarks.filter((item) => item.slug !== slug)])
+    setIsBookmarked(true)
   }
 
-  if (loading) return <Loader fullPage={true} />
-  if (!manga) return <div className="main-content"><p>Không tìm thấy truyện tranh này.</p></div>
+  if (loading) return <Loader fullPage />
 
-  const cdnImageDomain = 'https://img.otruyenapi.com/uploads/comics/'
-  const imageUrl = manga.thumb_url.startsWith('http') 
-    ? manga.thumb_url 
-    : `${cdnImageDomain}${manga.thumb_url}`
+  if (error) {
+    return (
+      <div className="main-content">
+        <p style={{ color: 'var(--text-secondary)' }}>{error}</p>
+      </div>
+    )
+  }
 
-  const statusText = manga.status === 'completed' 
-    ? 'Hoàn thành' 
-    : manga.status === 'coming_soon' 
-      ? 'Sắp ra mắt' 
-      : 'Đang tiến hành'
+  if (!manga) {
+    return (
+      <div className="main-content">
+        <p>Không tìm thấy truyện tranh này.</p>
+      </div>
+    )
+  }
 
-  // Determine starting chapter page link
+  const imageUrl = getComicImageUrl(manga.thumb_url)
+
+  const statusText =
+    manga.status === 'completed'
+      ? 'Hoàn thành'
+      : manga.status === 'coming_soon'
+        ? 'Sắp ra mắt'
+        : 'Đang tiến hành'
+
   const getFirstChapterLink = () => {
     if (chapters.length === 0) return '#'
-    // Find the chapter with minimum chapter_name number
-    const sortedForFirst = [...chapters].sort((a, b) => {
-      return (parseFloat(a.chapter_name) || 0) - (parseFloat(b.chapter_name) || 0)
-    })
-    return `/truyen-tranh/${slug}/${sortedForFirst[0].chapter_name}`
+    const sortedForFirst = sortChapters(chapters, true)
+    return getChapterUrl(slug, sortedForFirst[0].chapter_name)
   }
 
-  // Resume reading link
   const getResumeLink = () => {
     if (!lastReadChapter) return '#'
-    return `/truyen-tranh/${slug}/${lastReadChapter.chapter_name}`
+    return getChapterUrl(slug, lastReadChapter.chapter_name)
   }
 
   return (
     <div>
-      {/* 1. Backdrop Banner */}
       <div className="manga-detail-banner-container">
         <img src={imageUrl} alt={manga.name} className="manga-detail-banner-bg" />
         <div className="manga-detail-info-overlay">
@@ -161,12 +177,25 @@ export default function MangaDetail() {
             <div className="manga-detail-meta">
               <h1 className="manga-detail-title">{manga.name}</h1>
               <div className="manga-detail-rows">
-                <div><User size={14} style={{ marginRight: '6px' }} /> Tác giả: <span>{manga.author?.filter(x=>x).join(', ') || 'Đang cập nhật'}</span></div>
-                <div><Info size={14} style={{ marginRight: '6px' }} /> Trạng thái: <span>{statusText}</span></div>
-                <div><Calendar size={14} style={{ marginRight: '6px' }} /> Cập nhật: <span>{new Date(manga.updatedAt).toLocaleDateString('vi-VN')}</span></div>
+                <div>
+                  <User size={14} style={{ marginRight: '6px' }} /> Tác giả:{' '}
+                  <span>{manga.author?.filter(Boolean).join(', ') || 'Đang cập nhật'}</span>
+                </div>
+                <div>
+                  <Info size={14} style={{ marginRight: '6px' }} /> Trạng thái: <span>{statusText}</span>
+                </div>
+                <div>
+                  <Calendar size={14} style={{ marginRight: '6px' }} /> Cập nhật:{' '}
+                  <span>{new Date(manga.updatedAt).toLocaleDateString('vi-VN')}</span>
+                </div>
                 <div style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {manga.category?.map(cat => (
-                    <Link key={cat.id} to={`/the-loai/${cat.slug}`} className="genre-tag" style={{ padding: '3px 8px', fontSize: '11px' }}>
+                  {manga.category?.map((cat) => (
+                    <Link
+                      key={cat.id || cat.slug}
+                      to={`/the-loai/${cat.slug}`}
+                      className="genre-tag"
+                      style={{ padding: '3px 8px', fontSize: '11px' }}
+                    >
                       {cat.name}
                     </Link>
                   ))}
@@ -177,91 +206,90 @@ export default function MangaDetail() {
         </div>
       </div>
 
-      {/* 2. Content Layout */}
       <div className="main-content" style={{ marginTop: '0px' }}>
         <div className="detail-body">
-          {/* Main Area */}
           <div className="detail-main-content">
-            {/* Actions Panel */}
             <div className="detail-actions">
               {chapters.length > 0 && (
                 <>
                   {lastReadChapter ? (
                     <Link to={getResumeLink()} className="action-btn action-btn-primary">
                       <BookOpen size={18} />
-                      Đọc Tiếp (Chap {lastReadChapter.chapter_name})
+                      Đọc tiếp (Chap {lastReadChapter.chapter_name})
                     </Link>
                   ) : (
                     <Link to={getFirstChapterLink()} className="action-btn action-btn-primary">
                       <BookOpen size={18} />
-                      Đọc Từ Đầu
+                      Đọc từ đầu
                     </Link>
                   )}
                 </>
               )}
-              
-              <button 
-                onClick={handleBookmarkToggle} 
+
+              <button
+                onClick={handleBookmarkToggle}
                 className={`action-btn action-btn-secondary ${isBookmarked ? 'bookmarked' : ''}`}
-                style={{ borderColor: isBookmarked ? 'var(--accent)' : 'var(--border-color)', color: isBookmarked ? 'var(--accent)' : 'var(--text-secondary)' }}
+                style={{
+                  borderColor: isBookmarked ? 'var(--accent)' : 'var(--border-color)',
+                  color: isBookmarked ? 'var(--accent)' : 'var(--text-secondary)'
+                }}
               >
                 {isBookmarked ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}
-                {isBookmarked ? 'Đang Theo Dõi' : 'Theo Dõi'}
+                {isBookmarked ? 'Đang theo dõi' : 'Theo dõi'}
               </button>
             </div>
 
-            {/* Description Section */}
             <div className="detail-section">
               <h3 className="detail-section-title">
                 <Info size={18} color="var(--accent)" style={{ marginRight: '8px', verticalAlign: 'middle' }} />
-                Tóm Tắt Nội Dung
+                Tóm tắt nội dung
               </h3>
-              <div 
-                className="detail-description html-content"
-                dangerouslySetInnerHTML={{ __html: manga.content || 'Đang cập nhật tóm tắt nội dung...' }}
-              />
+              <div className="detail-description html-content" dangerouslySetInnerHTML={{ __html: safeDescription }} />
             </div>
 
-            {/* Chapters Section */}
             <div className="detail-section">
               <h3 className="detail-section-title">
                 <List size={18} color="var(--accent)" style={{ marginRight: '8px', verticalAlign: 'middle' }} />
-                Danh Sách Chương
+                Danh sách chương
               </h3>
 
               <div className="chapter-filter-bar">
-                {/* Search */}
                 <div className="chapter-search">
                   <Search size={16} color="var(--text-muted)" />
-                  <input 
-                    type="text" 
-                    placeholder="Tìm nhanh số chương..." 
+                  <input
+                    type="text"
+                    placeholder="Tìm nhanh số chương..."
                     value={chapterSearch}
-                    onChange={(e) => setChapterSearch(e.target.value)}
+                    onChange={(event) => setChapterSearch(event.target.value)}
                   />
                 </div>
 
-                {/* Sort Toggle */}
-                <button 
-                  onClick={toggleSort} 
-                  className="icon-btn" 
+                <button
+                  onClick={toggleSort}
+                  className="icon-btn"
                   title={sortAsc ? 'Mới nhất xếp trước' : 'Cũ nhất xếp trước'}
-                  style={{ borderRadius: '8px', width: 'auto', padding: '0 12px', display: 'flex', gap: '6px', fontSize: '13px' }}
+                  style={{
+                    borderRadius: '8px',
+                    width: 'auto',
+                    padding: '0 12px',
+                    display: 'flex',
+                    gap: '6px',
+                    fontSize: '13px'
+                  }}
                 >
                   <ArrowUpDown size={16} />
                   {sortAsc ? 'Cũ nhất trước' : 'Mới nhất trước'}
                 </button>
               </div>
 
-              {/* Chapters list grid */}
               {filteredChapters.length > 0 ? (
                 <div className="chapter-list">
-                  {filteredChapters.map(chap => {
+                  {filteredChapters.map((chap) => {
                     const isRead = readChapters.includes(chap.chapter_name)
                     return (
-                      <Link 
-                        key={chap.chapter_name} 
-                        to={`/truyen-tranh/${slug}/${chap.chapter_name}`} 
+                      <Link
+                        key={`${chap.chapter_name}-${chap.filename || ''}`}
+                        to={getChapterUrl(slug, chap.chapter_name)}
                         className={`chapter-item-link ${isRead ? 'read' : ''}`}
                         title={chap.filename}
                       >
@@ -272,23 +300,45 @@ export default function MangaDetail() {
                 </div>
               ) : (
                 <p style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '20px' }}>
-                  {chapters.length === 0 ? 'Hiện tại truyện chưa được tải chương.' : 'Không tìm thấy chương tương ứng.'}
+                  {chapters.length === 0
+                    ? 'Hiện tại truyện chưa được tải chương.'
+                    : 'Không tìm thấy chương tương ứng.'}
                 </p>
               )}
             </div>
           </div>
 
-          {/* Sidebar Area */}
           <aside className="detail-sidebar">
             <div className="sidebar-section">
               <h3 className="sidebar-title">
                 <Info size={18} color="var(--accent)" />
-                Thông Tin Thêm
+                Thông tin thêm
               </h3>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13px', color: 'var(--text-secondary)' }}>
-                <div>Độc quyền: <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{manga.sub_docquyen ? 'Có' : 'Không'}</span></div>
-                <div>Lượt xem: <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{manga.views || 'N/A'}</span></div>
-                <div>ID truyện: <code style={{ background: 'var(--bg-primary)', padding: '2px 4px', borderRadius: '4px' }}>{manga._id}</code></div>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                  fontSize: '13px',
+                  color: 'var(--text-secondary)'
+                }}
+              >
+                <div>
+                  Độc quyền:{' '}
+                  <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                    {manga.sub_docquyen ? 'Có' : 'Không'}
+                  </span>
+                </div>
+                <div>
+                  Lượt xem:{' '}
+                  <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{manga.views || 'N/A'}</span>
+                </div>
+                <div>
+                  ID truyện:{' '}
+                  <code style={{ background: 'var(--bg-primary)', padding: '2px 4px', borderRadius: '4px' }}>
+                    {manga._id}
+                  </code>
+                </div>
               </div>
             </div>
           </aside>

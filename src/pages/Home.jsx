@@ -1,11 +1,13 @@
-import React, { useState, useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { TrendingUp, BookOpen, ChevronLeft, ChevronRight, Tags } from 'lucide-react'
 import MangaCard from '../components/MangaCard'
 import Loader from '../components/Loader'
+import { getComicImageUrl, getComicUrl, getGenres, getNewComics, getPagination } from '../lib/api'
 
 export default function Home() {
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [mangaList, setMangaList] = useState([])
   const [featuredComics, setFeaturedComics] = useState([])
   const [rankingComics, setRankingComics] = useState([])
@@ -14,61 +16,68 @@ export default function Home() {
   const [totalPages, setTotalPages] = useState(1)
   const [currentSlide, setCurrentSlide] = useState(0)
 
-  // Fetch home / truyen-moi manga list
   useEffect(() => {
-    const fetchHomeData = async () => {
+    const controller = new AbortController()
+    let active = true
+
+    async function fetchHomeData() {
       setLoading(true)
+      setError('')
+
       try {
-        const response = await fetch(`https://otruyenapi.com/v1/api/danh-sach/truyen-moi?page=${currentPage}`)
-        const resData = await response.json()
-        
-        if (resData.status === 'success' && resData.data) {
-          setMangaList(resData.data.items || [])
-          
-          const totalItems = resData.data.params?.pagination?.totalItems || 0
-          const itemsPerPage = resData.data.params?.pagination?.totalItemsPerPage || 24
-          setTotalPages(Math.ceil(totalItems / itemsPerPage))
-          
-          // Set featured slides if first page
-          if (currentPage === 1 && resData.data.items) {
-            setFeaturedComics(resData.data.items.slice(0, 4))
-            setRankingComics(resData.data.items.slice(4, 9))
-          }
+        const resData = await getNewComics(currentPage, { signal: controller.signal })
+        if (!active) return
+
+        const items = resData.data?.items || []
+        setMangaList(items)
+        setTotalPages(getPagination(resData.data).totalPages)
+
+        if (currentPage === 1) {
+          setFeaturedComics(items.slice(0, 4))
+          setRankingComics(items.slice(4, 9))
+          setCurrentSlide(0)
         }
-      } catch (e) {
-        console.error('Error fetching truyen-moi:', e)
+      } catch (err) {
+        if (err.name !== 'AbortError' && active) {
+          setError('Không tải được danh sách truyện mới. Vui lòng thử lại sau.')
+        }
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
-    
+
     fetchHomeData()
+    return () => {
+      active = false
+      controller.abort()
+    }
   }, [currentPage])
 
-  // Fetch genres
   useEffect(() => {
-    const fetchGenres = async () => {
+    const controller = new AbortController()
+
+    async function fetchGenreList() {
       try {
-        const response = await fetch('https://otruyenapi.com/v1/api/the-loai')
-        const data = await response.json()
-        if (data.status === 'success' && data.data) {
-          setGenres(data.data.items.slice(0, 15) || []) // Get top 15 genres
+        const data = await getGenres({ signal: controller.signal })
+        setGenres((data.data?.items || []).slice(0, 15))
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          console.error('Error fetching genres:', err)
         }
-      } catch (e) {
-        console.error('Error fetching genres:', e)
       }
     }
-    fetchGenres()
+
+    fetchGenreList()
+    return () => controller.abort()
   }, [])
 
-  // Auto scroll featured banner slides
   useEffect(() => {
-    if (featuredComics.length === 0) return
+    if (featuredComics.length === 0) return undefined
     const timer = setInterval(() => {
-      setCurrentSlide(prev => (prev + 1) % featuredComics.length)
+      setCurrentSlide((prev) => (prev + 1) % featuredComics.length)
     }, 5000)
     return () => clearInterval(timer)
-  }, [featuredComics])
+  }, [featuredComics.length])
 
   const handlePageChange = (page) => {
     if (page >= 1 && page <= totalPages) {
@@ -78,89 +87,84 @@ export default function Home() {
   }
 
   const prevSlide = () => {
-    setCurrentSlide(prev => (prev - 1 + featuredComics.length) % featuredComics.length)
+    setCurrentSlide((prev) => (prev - 1 + featuredComics.length) % featuredComics.length)
   }
 
   const nextSlide = () => {
-    setCurrentSlide(prev => (prev + 1) % featuredComics.length)
+    setCurrentSlide((prev) => (prev + 1) % featuredComics.length)
   }
 
   return (
     <div className="main-content">
-      {/* 1. Featured Banner Slider */}
       {currentPage === 1 && featuredComics.length > 0 && (
         <div className="featured-slider">
-          {featuredComics.map((comic, index) => {
-            const bgUrl = `https://img.otruyenapi.com/uploads/comics/${comic.thumb_url}`
-            return (
-              <div 
-                key={comic._id} 
-                className={`slide ${index === currentSlide ? 'active' : ''}`}
-              >
-                <img src={bgUrl} alt={comic.name} className="slide-image" />
-                <div className="slide-overlay"></div>
-                <div className="slide-content">
-                  <h2 className="slide-title">{comic.name}</h2>
-                  <p className="slide-description">
-                    Thể loại: {comic.category.map(cat => cat.name).join(', ')} • Cập nhật ngày: {new Date(comic.updatedAt).toLocaleDateString('vi-VN')}
-                  </p>
-                  <div className="slide-meta">
-                    <Link to={`/truyen-tranh/${comic.slug}`} className="slide-btn">
-                      Đọc Ngay
-                    </Link>
-                  </div>
+          {featuredComics.map((comic, index) => (
+            <div key={comic._id} className={`slide ${index === currentSlide ? 'active' : ''}`}>
+              <img src={getComicImageUrl(comic.thumb_url)} alt={comic.name} className="slide-image" />
+              <div className="slide-overlay"></div>
+              <div className="slide-content">
+                <h2 className="slide-title">{comic.name}</h2>
+                <p className="slide-description">
+                  Thể loại: {comic.category?.map((cat) => cat.name).join(', ') || 'Đang cập nhật'} • Cập nhật ngày:{' '}
+                  {new Date(comic.updatedAt).toLocaleDateString('vi-VN')}
+                </p>
+                <div className="slide-meta">
+                  <Link to={getComicUrl(comic.slug)} className="slide-btn">
+                    Đọc ngay
+                  </Link>
                 </div>
               </div>
-            )
-          })}
-          
-          <button onClick={prevSlide} className="slide-nav-btn slide-nav-prev" aria-label="Previous slide">
+            </div>
+          ))}
+
+          <button onClick={prevSlide} className="slide-nav-btn slide-nav-prev" aria-label="Slide trước">
             <ChevronLeft size={24} />
           </button>
-          <button onClick={nextSlide} className="slide-nav-btn slide-nav-next" aria-label="Next slide">
+          <button onClick={nextSlide} className="slide-nav-btn slide-nav-next" aria-label="Slide sau">
             <ChevronRight size={24} />
           </button>
         </div>
       )}
 
-      {/* 2. Main content Layout (Grid + Sidebar) */}
       <div className="home-layout">
-        {/* Left Column: Comic Grid */}
         <div className="home-main-section">
           <h2 className="section-title">
             <BookOpen size={24} color="var(--accent)" />
-            Truyện Mới Cập Nhật
+            Truyện mới cập nhật
           </h2>
-          
+
           {loading ? (
             <Loader />
           ) : (
             <>
-              <div className="manga-grid">
-                {mangaList.map(manga => (
-                  <MangaCard key={manga._id} manga={manga} />
-                ))}
-              </div>
-              
-              {/* Pagination */}
-              {totalPages > 1 && (
+              {error ? (
+                <p style={{ color: 'var(--text-secondary)', padding: '24px 0' }}>{error}</p>
+              ) : (
+                <div className="manga-grid">
+                  {mangaList.map((manga) => (
+                    <MangaCard key={manga._id} manga={manga} />
+                  ))}
+                </div>
+              )}
+
+              {totalPages > 1 && !error && (
                 <div className="pagination">
-                  <button 
-                    disabled={currentPage === 1} 
+                  <button
+                    disabled={currentPage === 1}
                     onClick={() => handlePageChange(currentPage - 1)}
                     className="pagination-btn"
                   >
                     <ChevronLeft size={20} />
                   </button>
-                  
+
                   {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
                     let pageNum = currentPage - 2 + i
                     if (currentPage <= 2) pageNum = i + 1
                     if (currentPage >= totalPages - 1) pageNum = totalPages - 4 + i
                     if (pageNum < 1 || pageNum > totalPages) return null
-                    
+
                     return (
-                      <button 
+                      <button
                         key={pageNum}
                         onClick={() => handlePageChange(pageNum)}
                         className={`pagination-btn ${currentPage === pageNum ? 'active' : ''}`}
@@ -169,9 +173,9 @@ export default function Home() {
                       </button>
                     )
                   })}
-                  
-                  <button 
-                    disabled={currentPage === totalPages} 
+
+                  <button
+                    disabled={currentPage === totalPages}
                     onClick={() => handlePageChange(currentPage + 1)}
                     className="pagination-btn"
                   >
@@ -183,31 +187,26 @@ export default function Home() {
           )}
         </div>
 
-        {/* Right Column: Sidebar */}
         <aside className="home-sidebar">
-          {/* Top Rankings */}
           {rankingComics.length > 0 && (
             <div className="sidebar-section">
               <h3 className="sidebar-title">
                 <TrendingUp size={20} color="var(--accent)" />
-                Bảng Xếp Hạng
+                Bảng xếp hạng
               </h3>
               <div className="ranking-list">
                 {rankingComics.map((comic, idx) => {
                   const rank = idx + 1
-                  const imgUrl = `https://img.otruyenapi.com/uploads/comics/${comic.thumb_url}`
                   return (
                     <div key={comic._id} className="ranking-item">
                       <div className={`ranking-num rank-${rank}`}>{rank}</div>
-                      <img src={imgUrl} alt={comic.name} className="ranking-img" />
+                      <img src={getComicImageUrl(comic.thumb_url)} alt={comic.name} className="ranking-img" />
                       <div className="ranking-details">
-                        <Link to={`/truyen-tranh/${comic.slug}`} className="ranking-title">
+                        <Link to={getComicUrl(comic.slug)} className="ranking-title">
                           {comic.name}
                         </Link>
-                        {comic.chaptersLatest && comic.chaptersLatest.length > 0 && (
-                          <div className="ranking-chap">
-                            Chap {comic.chaptersLatest[0].chapter_name}
-                          </div>
+                        {comic.chaptersLatest?.[0] && (
+                          <div className="ranking-chap">Chap {comic.chaptersLatest[0].chapter_name}</div>
                         )}
                       </div>
                     </div>
@@ -217,20 +216,15 @@ export default function Home() {
             </div>
           )}
 
-          {/* Genre List Cloud */}
           {genres.length > 0 && (
             <div className="sidebar-section">
               <h3 className="sidebar-title">
                 <Tags size={20} color="var(--accent)" />
-                Thể Loại Nổi Bật
+                Thể loại nổi bật
               </h3>
               <div className="genre-tags">
-                {genres.map(genre => (
-                  <Link 
-                    key={genre._id} 
-                    to={`/the-loai/${genre.slug}`} 
-                    className="genre-tag"
-                  >
+                {genres.map((genre) => (
+                  <Link key={genre._id} to={`/the-loai/${genre.slug}`} className="genre-tag">
                     {genre.name}
                   </Link>
                 ))}

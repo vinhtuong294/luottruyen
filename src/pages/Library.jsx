@@ -1,97 +1,96 @@
-import React, { useState, useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookMarked, History, Trash2, Calendar, BookOpen } from 'lucide-react'
+import { BookMarked, Trash2, Calendar, BookOpen } from 'lucide-react'
 import { formatRelativeTime } from '../components/MangaCard'
+import { getChapterUrl, getComicImageUrl, getComicUrl, PLACEHOLDER_IMAGE } from '../lib/api'
+import { readJson, writeJson } from '../lib/storage'
 
 export default function Library() {
-  const [activeTab, setActiveTab] = useState('bookmarks') // 'bookmarks' or 'history'
+  const [activeTab, setActiveTab] = useState('bookmarks')
   const [bookmarks, setBookmarks] = useState([])
   const [history, setHistory] = useState([])
 
-  // Load from LocalStorage
   const loadData = () => {
-    const bookmarked = JSON.parse(localStorage.getItem('bookmarks') || '[]')
-    const readHistory = JSON.parse(localStorage.getItem('history') || '[]')
-    setBookmarks(bookmarked)
-    setHistory(readHistory)
+    setBookmarks(readJson('bookmarks', []))
+    setHistory(readJson('history', []))
   }
 
   useEffect(() => {
     loadData()
   }, [])
 
-  // Remove a single bookmark
-  const removeBookmark = (slug, e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const updated = bookmarks.filter(item => item.slug !== slug)
-    localStorage.setItem('bookmarks', JSON.stringify(updated))
+  const removeBookmark = (slug, event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const updated = bookmarks.filter((item) => item.slug !== slug)
+    writeJson('bookmarks', updated)
     setBookmarks(updated)
   }
 
-  // Remove a single history item
-  const removeHistoryItem = (slug, e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const updated = history.filter(item => item.slug !== slug)
-    localStorage.setItem('history', JSON.stringify(updated))
+  const removeHistoryItem = (slug, event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const updated = history.filter((item) => item.slug !== slug)
+    writeJson('history', updated)
     setHistory(updated)
   }
 
-  // Clear all history
   const clearAllHistory = () => {
     if (window.confirm('Bạn có chắc muốn xóa toàn bộ lịch sử đọc truyện?')) {
-      localStorage.setItem('history', '[]')
+      writeJson('history', [])
       setHistory([])
     }
   }
-
-  const cdnImageDomain = 'https://img.otruyenapi.com/uploads/comics/'
 
   return (
     <div className="main-content">
       <h2 className="section-title">
         <BookMarked size={24} color="var(--accent)" />
-        Tủ Sách Cá Nhân
+        Tủ sách cá nhân
       </h2>
 
-      {/* Tabs selector */}
       <div className="library-tabs">
-        <button 
+        <button
           onClick={() => setActiveTab('bookmarks')}
           className={`library-tab ${activeTab === 'bookmarks' ? 'active' : ''}`}
         >
-          Truyện Đang Theo Dõi ({bookmarks.length})
+          Truyện đang theo dõi ({bookmarks.length})
         </button>
-        <button 
+        <button
           onClick={() => setActiveTab('history')}
           className={`library-tab ${activeTab === 'history' ? 'active' : ''}`}
         >
-          Lịch Sử Đọc ({history.length})
+          Lịch sử đọc ({history.length})
         </button>
       </div>
 
-      {/* Tab content: Bookmarks */}
       {activeTab === 'bookmarks' && (
         <>
           {bookmarks.length > 0 ? (
             <div className="manga-grid">
-              {bookmarks.map(manga => {
-                const imageUrl = manga.thumb_url.startsWith('http') 
-                  ? manga.thumb_url 
-                  : `${cdnImageDomain}${manga.thumb_url}`
+              {bookmarks.map((manga) => {
+                const imageUrl = getComicImageUrl(manga.thumb_url)
                 return (
-                  <div key={manga._id} className="manga-card" style={{ position: 'relative' }}>
-                    <Link to={`/truyen-tranh/${manga.slug}`} className="card-image-container">
-                      <img src={imageUrl} alt={manga.name} className="card-image" loading="lazy" />
+                  <div key={manga._id || manga.slug} className="manga-card" style={{ position: 'relative' }}>
+                    <Link to={getComicUrl(manga.slug)} className="card-image-container">
+                      <img
+                        src={imageUrl}
+                        alt={manga.name}
+                        className="card-image"
+                        loading="lazy"
+                        onError={(event) => {
+                          event.currentTarget.onerror = null
+                          event.currentTarget.src = PLACEHOLDER_IMAGE
+                        }}
+                      />
                     </Link>
                     <div className="card-info">
-                      <Link to={`/truyen-tranh/${manga.slug}`} className="card-title" title={manga.name}>
+                      <Link to={getComicUrl(manga.slug)} className="card-title" title={manga.name}>
                         {manga.name}
                       </Link>
                       <div className="card-bottom" style={{ marginTop: 'auto' }}>
-                        <button 
-                          onClick={(e) => removeBookmark(manga.slug, e)}
+                        <button
+                          onClick={(event) => removeBookmark(manga.slug, event)}
                           style={{
                             color: 'var(--text-muted)',
                             fontSize: '11px',
@@ -120,13 +119,12 @@ export default function Library() {
         </>
       )}
 
-      {/* Tab content: History */}
       {activeTab === 'history' && (
         <>
           {history.length > 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <button 
+                <button
                   onClick={clearAllHistory}
                   style={{
                     fontSize: '13px',
@@ -145,37 +143,57 @@ export default function Library() {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                {history.map(item => {
-                  const imageUrl = item.thumb_url.startsWith('http') 
-                    ? item.thumb_url 
-                    : `${cdnImageDomain}${item.thumb_url}`
-                  
+                {history.map((item) => {
+                  const imageUrl = getComicImageUrl(item.thumb_url)
+                  const resumeChapter = item.lastReadChapter?.chapter_name
+
                   return (
-                    <div key={item._id} className="history-card">
-                      <Link to={`/truyen-tranh/${item.slug}`}>
-                        <img src={imageUrl} alt={item.name} className="history-img" />
+                    <div key={item._id || item.slug} className="history-card">
+                      <Link to={getComicUrl(item.slug)}>
+                        <img
+                          src={imageUrl}
+                          alt={item.name}
+                          className="history-img"
+                          onError={(event) => {
+                            event.currentTarget.onerror = null
+                            event.currentTarget.src = PLACEHOLDER_IMAGE
+                          }}
+                        />
                       </Link>
                       <div className="history-info">
-                        <Link to={`/truyen-tranh/${item.slug}`} className="history-manga-link">
+                        <Link to={getComicUrl(item.slug)} className="history-manga-link">
                           <h4 className="history-title">{item.name}</h4>
                         </Link>
                         <div className="history-meta">
-                          <div>Đã đọc: <span>Chương {item.lastReadChapter.chapter_name}</span></div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '4px', fontSize: '11px', color: 'var(--text-muted)' }}>
+                          <div>
+                            Đã đọc: <span>Chương {resumeChapter || '?'}</span>
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              marginTop: '4px',
+                              fontSize: '11px',
+                              color: 'var(--text-muted)'
+                            }}
+                          >
                             <Calendar size={12} /> {formatRelativeTime(item.readAt)}
                           </div>
                         </div>
                       </div>
-                      <Link 
-                        to={`/truyen-tranh/${item.slug}/${item.lastReadChapter.chapter_name}`} 
-                        className="icon-btn" 
-                        title="Đọc tiếp"
-                        style={{ marginRight: '8px' }}
-                      >
-                        <BookOpen size={16} />
-                      </Link>
-                      <button 
-                        onClick={(e) => removeHistoryItem(item.slug, e)}
+                      {resumeChapter ? (
+                        <Link
+                          to={getChapterUrl(item.slug, resumeChapter)}
+                          className="icon-btn"
+                          title="Đọc tiếp"
+                          style={{ marginRight: '8px' }}
+                        >
+                          <BookOpen size={16} />
+                        </Link>
+                      ) : null}
+                      <button
+                        onClick={(event) => removeHistoryItem(item.slug, event)}
                         className="history-delete-btn"
                         title="Xóa lịch sử truyện này"
                       >

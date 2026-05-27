@@ -1,64 +1,72 @@
-import React, { useState, useEffect } from 'react'
-import { useParams as useRouteParams, Link as RouterLink } from 'react-router-dom'
+import React, { useEffect, useState } from 'react'
+import { useParams, Link } from 'react-router-dom'
 import { BookOpen, Tags, ChevronLeft, ChevronRight } from 'lucide-react'
 import MangaCard from '../components/MangaCard'
 import Loader from '../components/Loader'
-
+import { getGenreComics, getGenres, getPagination } from '../lib/api'
 
 export default function Genre() {
-  const { genreSlug } = useRouteParams()
+  const { genreSlug } = useParams()
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [mangaList, setMangaList] = useState([])
   const [genres, setGenres] = useState([])
   const [genreName, setGenreName] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
 
-  // Fetch all genres for sidebar list
   useEffect(() => {
-    const fetchAllGenres = async () => {
+    const controller = new AbortController()
+
+    async function fetchAllGenres() {
       try {
-        const response = await fetch('https://otruyenapi.com/v1/api/the-loai')
-        const data = await response.json()
-        if (data.status === 'success' && data.data) {
-          setGenres(data.data.items || [])
+        const data = await getGenres({ signal: controller.signal })
+        setGenres(data.data?.items || [])
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          console.error('Error fetching genres list:', err)
         }
-      } catch (e) {
-        console.error('Error fetching genres list:', e)
       }
     }
+
     fetchAllGenres()
+    return () => controller.abort()
   }, [])
 
-  // Reset page when switching genres
   useEffect(() => {
     setCurrentPage(1)
   }, [genreSlug])
 
-  // Fetch manga in specific genre
   useEffect(() => {
-    const fetchGenreManga = async () => {
+    const controller = new AbortController()
+    let active = true
+
+    async function fetchGenreManga() {
       setLoading(true)
+      setError('')
+
       try {
-        const response = await fetch(`https://otruyenapi.com/v1/api/the-loai/${genreSlug}?page=${currentPage}`)
-        const data = await response.json()
-        
-        if (data.status === 'success' && data.data) {
-          setMangaList(data.data.items || [])
-          setGenreName(data.data.titlePage || 'Thể Loại')
-          
-          const totalItems = data.data.params?.pagination?.totalItems || 0
-          const itemsPerPage = data.data.params?.pagination?.totalItemsPerPage || 24
-          setTotalPages(Math.ceil(totalItems / itemsPerPage))
+        const data = await getGenreComics(genreSlug, currentPage, { signal: controller.signal })
+        if (!active) return
+
+        setMangaList(data.data?.items || [])
+        setGenreName(data.data?.titlePage || 'Thể loại')
+        setTotalPages(getPagination(data.data).totalPages)
+      } catch (err) {
+        if (err.name !== 'AbortError' && active) {
+          setMangaList([])
+          setError('Không tải được truyện trong thể loại này.')
         }
-      } catch (e) {
-        console.error('Error fetching genre manga:', e)
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
 
     fetchGenreManga()
+    return () => {
+      active = false
+      controller.abort()
+    }
   }, [genreSlug, currentPage])
 
   const handlePageChange = (page) => {
@@ -71,7 +79,6 @@ export default function Genre() {
   return (
     <div className="main-content">
       <div className="home-layout">
-        {/* Left column - Grid of comics */}
         <div className="home-main-section">
           <h2 className="section-title">
             <Tags size={24} color="var(--accent)" />
@@ -82,33 +89,34 @@ export default function Genre() {
             <Loader />
           ) : (
             <>
-              {mangaList.length > 0 ? (
+              {error ? (
+                <p style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>{error}</p>
+              ) : mangaList.length > 0 ? (
                 <>
                   <div className="manga-grid">
-                    {mangaList.map(manga => (
+                    {mangaList.map((manga) => (
                       <MangaCard key={manga._id} manga={manga} />
                     ))}
                   </div>
 
-                  {/* Pagination */}
                   {totalPages > 1 && (
                     <div className="pagination">
-                      <button 
-                        disabled={currentPage === 1} 
+                      <button
+                        disabled={currentPage === 1}
                         onClick={() => handlePageChange(currentPage - 1)}
                         className="pagination-btn"
                       >
                         <ChevronLeft size={20} />
                       </button>
-                      
+
                       {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
                         let pageNum = currentPage - 2 + i
                         if (currentPage <= 2) pageNum = i + 1
                         if (currentPage >= totalPages - 1) pageNum = totalPages - 4 + i
                         if (pageNum < 1 || pageNum > totalPages) return null
-                        
+
                         return (
-                          <button 
+                          <button
                             key={pageNum}
                             onClick={() => handlePageChange(pageNum)}
                             className={`pagination-btn ${currentPage === pageNum ? 'active' : ''}`}
@@ -117,9 +125,9 @@ export default function Genre() {
                           </button>
                         )
                       })}
-                      
-                      <button 
-                        disabled={currentPage === totalPages} 
+
+                      <button
+                        disabled={currentPage === totalPages}
                         onClick={() => handlePageChange(currentPage + 1)}
                         className="pagination-btn"
                       >
@@ -137,23 +145,22 @@ export default function Genre() {
           )}
         </div>
 
-        {/* Right column - Sidebar listing all genres */}
         <aside className="home-sidebar">
           {genres.length > 0 && (
             <div className="sidebar-section">
               <h3 className="sidebar-title">
                 <BookOpen size={20} color="var(--accent)" />
-                Tất Cả Thể Loại
+                Tất cả thể loại
               </h3>
               <div className="genre-tags">
-                {genres.map(genre => (
-                  <RouterLink 
-                    key={genre._id} 
-                    to={`/the-loai/${genre.slug}`} 
+                {genres.map((genre) => (
+                  <Link
+                    key={genre._id}
+                    to={`/the-loai/${genre.slug}`}
                     className={`genre-tag ${genreSlug === genre.slug ? 'active' : ''}`}
                   >
                     {genre.name}
-                  </RouterLink>
+                  </Link>
                 ))}
               </div>
             </div>
